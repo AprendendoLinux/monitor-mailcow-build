@@ -17,7 +17,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
-VERSAO_APP = "1.1.2"
+VERSAO_APP = "1.2.0"
 EXIT_CONFIG = 78
 TIMEOUT_REDE = 30
 TIMEOUT_CHECK = 300
@@ -29,6 +29,8 @@ ARQUIVO_LEGADO = "/opt/monitor-mailcow/ultima_versao_avisada.txt"
 ARQUIVO_LOG = os.environ.get("MAILCOW_MONITOR_LOG", "/var/log/monitor-mailcow.log")
 
 DESCONHECIDA = "Desconhecida"
+MODOS_TLS = ("auto", "ssl", "starttls", "none")
+HOSTS_LOCAIS = ("localhost", "127.0.0.1", "::1")
 
 
 def _limpa(valor):
@@ -63,8 +65,9 @@ def carregar_config():
         "intervalo_pendente_min": get_int("GERAL", "INTERVALO_PENDENTE_MINUTOS", 15),
         "smtp_server": get("SMTP", "SMTP_SERVER"),
         "smtp_port": get_int("SMTP", "SMTP_PORT", 465),
-        "smtp_user": get("SMTP", "SMTP_USER"),
-        "smtp_pass": get("SMTP", "SMTP_PASS"),
+        "smtp_user": get("SMTP", "SMTP_USER", ""),
+        "smtp_pass": get("SMTP", "SMTP_PASS", ""),
+        "smtp_tls": get("SMTP", "SMTP_TLS", "auto").lower(),
         "sender_name": get("SMTP", "SENDER_NAME"),
         "sender_email": get("SMTP", "SENDER_EMAIL"),
         "recipients": get("SMTP", "RECIPIENT_EMAILS"),
@@ -73,6 +76,9 @@ def carregar_config():
     }
     if c["tg_token"].lower().startswith("bot"):
         c["tg_token"] = c["tg_token"][3:]
+    if c["smtp_tls"] not in MODOS_TLS:
+        print(f"ERRO FATAL: [SMTP] SMTP_TLS deve ser um de: {', '.join(MODOS_TLS)}.", file=sys.stderr)
+        sys.exit(EXIT_CONFIG)
     c["intervalo_horas"] = max(c["intervalo_horas"], 1)
     c["intervalo_pendente_min"] = max(c["intervalo_pendente_min"], 1)
     return c
@@ -248,6 +254,18 @@ def enviar_telegram(mensagem_html):
     return ok > 0
 
 
+def modo_tls():
+    """Resolve SMTP_TLS=auto: 465 usa SSL; servidor local sem senha vai em texto puro; o resto usa STARTTLS."""
+    modo = CFG["smtp_tls"]
+    if modo != "auto":
+        return modo
+    if CFG["smtp_port"] == 465:
+        return "ssl"
+    if CFG["smtp_server"].lower() in HOSTS_LOCAIS and not CFG["smtp_user"]:
+        return "none"
+    return "starttls"
+
+
 def enviar_email(assunto, corpo_html):
     """True se entregue a ao menos um destinatário."""
     destinatarios = [e.strip() for e in CFG["recipients"].split(",") if e.strip()]
@@ -255,18 +273,25 @@ def enviar_email(assunto, corpo_html):
         logging.error("Nenhum destinatário de e-mail configurado.")
         return False
     try:
-        logging.info(f"Conectando ao SMTP ({CFG['smtp_server']}:{CFG['smtp_port']})...")
+        modo = modo_tls()
+        autentica = bool(CFG["smtp_user"])
+        logging.info(f"Conectando ao SMTP ({CFG['smtp_server']}:{CFG['smtp_port']}, TLS: {modo}, "
+                     f"{'com' if autentica else 'sem'} autenticação)...")
         ctx = ssl.create_default_context()
-        if CFG["smtp_port"] == 465:
+        if modo == "ssl":
             server = smtplib.SMTP_SSL(CFG["smtp_server"], CFG["smtp_port"], context=ctx, timeout=TIMEOUT_REDE)
         else:
             server = smtplib.SMTP(CFG["smtp_server"], CFG["smtp_port"], timeout=TIMEOUT_REDE)
             server.ehlo()
-            server.starttls(context=ctx)
-            server.ehlo()
+            if modo == "starttls":
+                server.starttls(context=ctx)
+                server.ehlo()
+            elif autentica:
+                logging.warning("SMTP_TLS = none com autenticação: a senha trafega sem criptografia.")
         ok = 0
         with server:
-            server.login(CFG["smtp_user"], CFG["smtp_pass"])
+            if autentica:
+                server.login(CFG["smtp_user"], CFG["smtp_pass"])
             for dest in destinatarios:
                 msg = MIMEMultipart("alternative")
                 msg["Subject"] = assunto

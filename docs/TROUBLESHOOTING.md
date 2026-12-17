@@ -33,6 +33,9 @@ sudo grep -E "ERROR|WARNING" /var/log/monitor-mailcow.log | tail -20
 | `Erro API GitHub: ...` | Sem internet, DNS, proxy ou limite de requisições | Tentará de novo no próximo ciclo |
 | `Versão nova indisponível via GitHub` | A API não retornou a release | Idem |
 | `Falha de conexão SMTP: ...` | Host/porta/credenciais incorretos, firewall ou TLS | Teste com `openssl s_client -starttls smtp -connect host:587` |
+| `CERTIFICATE_VERIFY_FAILED ... not valid for '127.0.0.1'` | STARTTLS com IP no lugar do nome do certificado | Para relay local sem senha deixe `SMTP_USER` vazio (o modo `auto` não usa TLS no localhost); para usar TLS, informe o nome do certificado em `SMTP_SERVER` |
+| `SMTP AUTH extension not supported by server` | Relay sem autenticação com `SMTP_USER` preenchido | Deixe `SMTP_USER` e `SMTP_PASS` vazios |
+| `STARTTLS extension not supported by server` | Relay sem TLS | Use `SMTP_TLS = none` (apenas em rede confiável) |
 | `Erro ao enviar para x@y: ...` | Destinatário recusado pelo servidor | Verifique o endereço e as políticas do SMTP |
 | `Nenhum destinatário de e-mail configurado.` | `RECIPIENT_EMAILS` vazio | Preencha no `.conf` |
 | `Telegram ... falhou (HTTP 400 ... chat not found)` | O destinatário nunca iniciou o bot | Abrir o bot e enviar `/start` |
