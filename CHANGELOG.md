@@ -2,6 +2,16 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [1.2.0] - 2026-12-17
+
+### Adicionado
+- Envio de e-mail **sem autenticação** (relay SMTP sem senha): `SMTP_USER` e `SMTP_PASS` passam a ser opcionais.
+- Opção `SMTP_TLS` (`auto`, `ssl`, `starttls`, `none`), opcional. No modo `auto` (padrão), um servidor local (`localhost`, `127.0.0.1`, `::1`) sem usuário é usado sem TLS, permitindo enviar pelo Postfix do próprio Mailcow.
+- O log informa o modo de TLS e se há autenticação; avisa quando uma senha seria enviada sem criptografia.
+
+### Inalterado
+- Configurações existentes funcionam como antes: porta 465 com SSL direto e as demais com STARTTLS obrigatório e certificado validado.
+
 ## [1.1.2] - 2026-11-19
 
 ### Adicionado

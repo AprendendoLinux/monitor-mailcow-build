@@ -42,10 +42,37 @@ TELEGRAM_CHAT_ID = 11111111, 22222222
 | Chave | Obrigatória | Descrição |
 |---|---|---|
 | `SMTP_SERVER` | sim | Host do servidor SMTP. |
-| `SMTP_PORT` | não (465) | **465** usa SSL direto. Qualquer outra porta (587, 25) usa STARTTLS. O certificado é validado. |
-| `SMTP_USER` / `SMTP_PASS` | sim | Credenciais de autenticação. |
+| `SMTP_PORT` | não (465) | Porta do servidor. |
+| `SMTP_TLS` | não (`auto`) | `auto`, `ssl`, `starttls` ou `none`. Veja abaixo. |
+| `SMTP_USER` / `SMTP_PASS` | não | Credenciais. Com `SMTP_USER` vazio (ou ausente) o envio é feito **sem autenticação**, para relays que aceitam o servidor pelo IP. |
 | `SENDER_NAME` / `SENDER_EMAIL` | sim | Remetente exibido e endereço de envelope. |
 | `RECIPIENT_EMAILS` | sim | Destinatários separados por vírgula. Cada um recebe uma mensagem individual (sem expor os demais). |
+
+#### Criptografia (`SMTP_TLS`)
+
+| Valor | Comportamento |
+|---|---|
+| `auto` (padrão) | Porta **465**: SSL direto. Servidor `localhost`, `127.0.0.1` ou `::1` **sem** `SMTP_USER`: sem TLS (o tráfego não sai da máquina). Demais casos: STARTTLS obrigatório. |
+| `ssl` | SSL direto (normalmente na porta 465). |
+| `starttls` | Conexão simples seguida de STARTTLS obrigatório (normalmente 587 ou 25). |
+| `none` | Sem criptografia. Use apenas com relay local ou em rede confiável. Com `SMTP_USER` preenchido, o log avisa que a senha trafega em texto puro. |
+
+Com `ssl` e `starttls` o certificado é sempre validado pelo nome configurado em `SMTP_SERVER`. Por isso, para usar o Postfix local de forma criptografada, informe o nome do certificado (por exemplo `mail.dominio.com.br`), e não `127.0.0.1`.
+
+#### Exemplo: relay local sem senha (Postfix do próprio Mailcow)
+
+```ini
+[SMTP]
+SMTP_SERVER = 127.0.0.1
+SMTP_PORT = 25
+SMTP_USER =
+SMTP_PASS =
+SENDER_NAME = Monitor Mailcow
+SENDER_EMAIL = alertas@dominio.com.br
+RECIPIENT_EMAILS = ti@dominio.com.br
+```
+
+O Mailcow aceita o envio vindo do próprio servidor sem autenticação. Para um relay em outra máquina da rede, use o nome do relay e, se ele não oferecer STARTTLS, `SMTP_TLS = none`.
 
 Recomendação: use um servidor SMTP **externo ao Mailcow** monitorado. Se o Mailcow estiver fora do ar ou com a fila comprometida, o alerta ainda sai.
 
