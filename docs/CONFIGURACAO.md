@@ -36,6 +36,17 @@ TELEGRAM_CHAT_ID = 11111111, 22222222
 | `MAILCOW_DIR` | não | `/opt/mailcow-dockerized` | Diretório do Mailcow (clone git com o `update.sh`). Ajuste se instalou em outro caminho, por exemplo `/srv/mailcow-dockerized`. |
 | `INTERVALO_HORAS` | não | `12` | Intervalo entre verificações quando não há atualização pendente. Mínimo 1. |
 | `INTERVALO_PENDENTE_MINUTOS` | não | `15` | Intervalo entre verificações enquanto há atualização pendente. Define em quanto tempo o aviso de conclusão sai após o `update.sh`. Mínimo 1. |
+| `INTERFACES_IGNORADAS` | não | `lo, docker*, br-*, veth*, virbr*` | Interfaces cujos endereços **não** aparecem nos avisos. Aceita curingas (`*`), separados por vírgula. |
+
+#### Identificação do servidor nos avisos
+
+O e-mail e o Telegram trazem um bloco com:
+
+* **Mailcow**: o `MAILCOW_HOSTNAME` lido de `MAILCOW_DIR/mailcow.conf` (também vai no assunto do e-mail);
+* **Servidor**: o nome do sistema (FQDN);
+* **IPv4** e **IPv6**: endereços globais das interfaces, sem loopback, link-local, IPv6 temporário e as interfaces de `INTERFACES_IGNORADAS` (por padrão, as do Docker).
+
+Os endereços são lidos com `ip -j addr` (pacote `iproute2`); sem ele, o nome do servidor é resolvido como alternativa.
 
 ### `[SMTP]`
 

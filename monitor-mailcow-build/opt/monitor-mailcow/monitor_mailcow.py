@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import configparser
+import fnmatch
 import html
 import json
 import logging
 import os
+import socket
 import smtplib
 import ssl
 import subprocess
@@ -17,7 +19,7 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
-VERSAO_APP = "1.2.0"
+VERSAO_APP = "1.3.0"
 EXIT_CONFIG = 78
 TIMEOUT_REDE = 30
 TIMEOUT_CHECK = 300
@@ -31,6 +33,7 @@ ARQUIVO_LOG = os.environ.get("MAILCOW_MONITOR_LOG", "/var/log/monitor-mailcow.lo
 DESCONHECIDA = "Desconhecida"
 MODOS_TLS = ("auto", "ssl", "starttls", "none")
 HOSTS_LOCAIS = ("localhost", "127.0.0.1", "::1")
+INTERFACES_IGNORADAS_PADRAO = "lo, docker*, br-*, veth*, virbr*"
 
 
 def _limpa(valor):
@@ -71,6 +74,7 @@ def carregar_config():
         "sender_name": get("SMTP", "SENDER_NAME"),
         "sender_email": get("SMTP", "SENDER_EMAIL"),
         "recipients": get("SMTP", "RECIPIENT_EMAILS"),
+        "interfaces_ignoradas": [i.strip() for i in get("GERAL", "INTERFACES_IGNORADAS", INTERFACES_IGNORADAS_PADRAO).split(",") if i.strip()],
         "tg_token": get("TELEGRAM", "TELEGRAM_BOT_TOKEN", ""),
         "tg_chats": get("TELEGRAM", "TELEGRAM_CHAT_ID", ""),
     }
@@ -192,6 +196,58 @@ def obter_versao_atual():
     except (OSError, subprocess.SubprocessError) as e:
         logging.warning(f"Não foi possível obter a versão local: {e}")
         return DESCONHECIDA
+
+
+def hostname_mailcow():
+    try:
+        with open(os.path.join(CFG["mailcow_dir"], "mailcow.conf"), encoding="utf-8") as f:
+            for linha in f:
+                chave, _, valor = linha.strip().partition("=")
+                if chave.strip() == "MAILCOW_HOSTNAME" and valor.strip():
+                    return _limpa(valor)
+    except OSError as e:
+        logging.warning(f"Não foi possível ler o MAILCOW_HOSTNAME: {e}")
+    return ""
+
+
+def _ignorada(interface):
+    return any(fnmatch.fnmatch(interface, padrao) for padrao in CFG["interfaces_ignoradas"])
+
+
+def enderecos_ip():
+    """IPv4 e IPv6 globais das interfaces do servidor (sem loopback, Docker, link-local e IPv6 temporário)."""
+    v4, v6 = [], []
+    try:
+        res = subprocess.run(["ip", "-j", "addr", "show"], capture_output=True, text=True, check=True, timeout=10)
+        for iface in json.loads(res.stdout or "[]"):
+            if _ignorada(iface.get("ifname", "")):
+                continue
+            for a in iface.get("addr_info", []):
+                if a.get("scope") != "global" or a.get("temporary") or a.get("deprecated"):
+                    continue
+                lista = v4 if a.get("family") == "inet" else v6 if a.get("family") == "inet6" else None
+                if lista is not None and a.get("local") and a["local"] not in lista:
+                    lista.append(a["local"])
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        logging.warning(f"Não foi possível listar os endereços pelo comando ip: {e}")
+        try:
+            for fam, *_, sa in socket.getaddrinfo(socket.gethostname(), None):
+                ip = sa[0]
+                lista = v4 if fam == socket.AF_INET else v6
+                if not ip.startswith(("127.", "::1", "fe80")) and ip not in lista:
+                    lista.append(ip)
+        except OSError:
+            pass
+    return v4, v6
+
+
+def info_servidor():
+    v4, v6 = enderecos_ip()
+    return {"mailcow": hostname_mailcow(), "sistema": socket.getfqdn() or socket.gethostname(), "ipv4": v4, "ipv6": v6}
+
+
+def _nome_servidor(srv):
+    return (srv or {}).get("mailcow") or (srv or {}).get("sistema") or ""
 
 
 def verificar_update():
@@ -357,6 +413,21 @@ def _bloco_versoes(rotulo_a, valor_a, cor_a, rotulo_b, valor_b, cor_b):
         </table>"""
 
 
+def _bloco_servidor(srv):
+    if not srv:
+        return ""
+    linhas = [("Mailcow", [srv.get("mailcow")]), ("Servidor", [srv.get("sistema")]),
+              ("IPv4", srv.get("ipv4") or []), ("IPv6", srv.get("ipv6") or [])]
+    corpo = "".join(
+        f"""
+          <tr>
+            <td style="padding: 6px 15px; font-size: 11px; color: #666; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; vertical-align: top; width: 1%;">{rotulo}</td>
+            <td style="padding: 6px 15px 6px 0; font-size: 14px; color: #2b2b2b; font-family: 'Courier New', Courier, monospace; overflow-wrap: anywhere;">{"<br>".join(_esc(v) for v in valores if v) or '<span style="color:#999">não identificado</span>'}</td>
+          </tr>""" for rotulo, valores in linhas)
+    return f"""        <table width="100%" cellpadding="0" cellspacing="0" style="margin: 0 0 25px 0; background: #f8f9fa; border-radius: 6px; border-left: 4px solid #2b2b2b; padding: 9px 0;">{corpo}
+        </table>"""
+
+
 def _bloco_changelog(notas):
     return f"""\
         <div>
@@ -365,8 +436,9 @@ def _bloco_changelog(notas):
         </div>"""
 
 
-def html_alerta(versao_atual, versao_nova, notas):
+def html_alerta(versao_atual, versao_nova, notas, srv=None):
     miolo = f"""\
+{_bloco_servidor(srv)}
         <p style="font-size: 15px; line-height: 1.6; margin-top: 0;">
           O sistema de monitoramento identificou que o servidor de e-mail está rodando uma versão defasada. <strong>A aplicação desta atualização não é opcional e vai muito além de uma simples manutenção de rotina.</strong>
         </p>
@@ -386,8 +458,9 @@ def html_alerta(versao_atual, versao_nova, notas):
                     "#f8d7da", "#f5c6cb", "#721c24", miolo)
 
 
-def html_concluido(versao_anterior, versao_nova, desde, concluido_em, notas):
+def html_concluido(versao_anterior, versao_nova, desde, concluido_em, notas, srv=None):
     miolo = f"""\
+{_bloco_servidor(srv)}
         <p style="font-size: 15px; line-height: 1.6; margin-top: 0;">
           O sistema de monitoramento confirmou que o servidor de e-mail <strong>foi atualizado com sucesso</strong> e agora roda a versão mais recente. A exposição às vulnerabilidades da versão anterior foi encerrada.
         </p>
@@ -413,9 +486,25 @@ def html_concluido(versao_anterior, versao_nova, desde, concluido_em, notas):
                     "#d4edda", "#c3e6cb", "#155724", miolo)
 
 
-def tg_alerta(versao_atual, versao_nova):
+def _tg_servidor(srv):
+    if not srv:
+        return ""
+    t = ""
+    if srv.get("mailcow"):
+        t += f"🖥️ Mailcow: <code>{_esc(srv['mailcow'])}</code>\n"
+    if srv.get("sistema") and srv.get("sistema") != srv.get("mailcow"):
+        t += f"🏷️ Servidor: <code>{_esc(srv['sistema'])}</code>\n"
+    if srv.get("ipv4"):
+        t += f"🌐 IPv4: <code>{_esc(', '.join(srv['ipv4']))}</code>\n"
+    if srv.get("ipv6"):
+        t += f"🌐 IPv6: <code>{_esc(', '.join(srv['ipv6']))}</code>\n"
+    return t + "\n" if t else ""
+
+
+def tg_alerta(versao_atual, versao_nova, srv=None):
     return (
         "⚠️ <b>CRÍTICO: Atualização Mailcow</b>\n\n"
+        f"{_tg_servidor(srv)}"
         "Ação imediata requerida no servidor.\n"
         f"🔻 Atual: <code>{_esc(versao_atual)}</code>\n"
         f"🚀 Nova: <code>{_esc(versao_nova)}</code>\n\n"
@@ -423,9 +512,10 @@ def tg_alerta(versao_atual, versao_nova):
     )
 
 
-def tg_concluido(versao_anterior, versao_nova, desde, concluido_em):
+def tg_concluido(versao_anterior, versao_nova, desde, concluido_em, srv=None):
     return (
         "✅ <b>Mailcow atualizado</b>\n\n"
+        f"{_tg_servidor(srv)}"
         f"🔹 Anterior: <code>{_esc(versao_anterior)}</code>\n"
         f"🟢 Atual: <code>{_esc(versao_nova)}</code>\n"
         f"⏱️ Tempo de exposição: {fmt_duracao(desde, concluido_em)}\n"
@@ -471,11 +561,13 @@ def ciclo():
             pend["notas"] = dados["notas"]
             estado["pendente"] = pend
             salvar_estado(estado)
+            srv = info_servidor()
+            nome = _nome_servidor(srv)
             completo = despachar(
                 pend["alerta"],
-                f"CRÍTICO: Atualização Pendente no Servidor Mailcow ({nova})",
-                html_alerta(pend["versao_anterior"], nova, dados["notas"]),
-                tg_alerta(pend["versao_anterior"], nova),
+                f"CRÍTICO: Atualização Pendente no Mailcow {nome} ({nova})".replace("  ", " "),
+                html_alerta(pend["versao_anterior"], nova, dados["notas"], srv),
+                tg_alerta(pend["versao_anterior"], nova, srv),
             )
             salvar_estado(estado)
             if completo:
@@ -497,11 +589,13 @@ def ciclo():
         c = pend["concluido"]
         if "notas" not in pend:
             pend["notas"] = obter_dados_recente()["notas"] or "Sem notas."
+        srv = info_servidor()
+        nome = _nome_servidor(srv)
         completo = despachar(
             c["aviso"],
-            f"CONCLUÍDO: Servidor Mailcow Atualizado ({c['versao_atual']})",
-            html_concluido(pend["versao_anterior"], c["versao_atual"], pend["desde"], c["em"], pend.get("notas", "")),
-            tg_concluido(pend["versao_anterior"], c["versao_atual"], pend["desde"], c["em"]),
+            f"CONCLUÍDO: Mailcow {nome} Atualizado ({c['versao_atual']})".replace("  ", " "),
+            html_concluido(pend["versao_anterior"], c["versao_atual"], pend["desde"], c["em"], pend.get("notas", ""), srv),
+            tg_concluido(pend["versao_anterior"], c["versao_atual"], pend["desde"], c["em"], srv),
         )
         if completo:
             logging.info("Aviso de conclusão entregue em todos os canais.")
