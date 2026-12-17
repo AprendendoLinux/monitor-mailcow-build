@@ -1,8 +1,8 @@
 Package: monitor-mailcow
-Version: 1.2.0
+Version: 1.3.0
 Architecture: all
 Maintainer: Henrique Tec <henrique@henrique.tec.br>
-Depends: python3, git
+Depends: python3, git, iproute2
 Description: Daemon de monitoramento critico de atualizacoes do Mailcow.
  Envia alertas por E-mail (SMTP) e Telegram quando uma nova release
  oficial for detectada no GitHub.

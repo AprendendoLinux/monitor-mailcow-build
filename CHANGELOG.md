@@ -2,6 +2,13 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [1.3.0] - 2026-12-17
+
+### Adicionado
+- E-mail e Telegram identificam o servidor: hostname do Mailcow (`MAILCOW_HOSTNAME`), nome do sistema e endereços IPv4 e IPv6.
+- O hostname do Mailcow aparece no assunto do e-mail.
+- Opção `INTERFACES_IGNORADAS` em `[GERAL]` (opcional; padrão: loopback e interfaces do Docker).
+
 ## [1.2.0] - 2026-12-17
 
 ### Adicionado
