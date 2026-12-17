@@ -1,0 +1,73 @@
+name: Release
+
+# Compila o pacote .deb a partir de monitor-mailcow-build/ e publica a Release da versão
+# indicada em DEBIAN/control, com o .deb e o SHA256SUMS. Roda a cada push na main e em
+# tags v*; se a Release da versão já existir, não faz nada.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versão
+        id: v
+        run: |
+          V=$(awk '/^Version:/{print $2}' monitor-mailcow-build/DEBIAN/control)
+          P=$(sed -n 's/^VERSAO_APP = "\(.*\)"/\1/p' monitor-mailcow-build/opt/monitor-mailcow/monitor_mailcow.py)
+          if [ "$V" != "$P" ]; then
+            echo "::error::Versão diferente: DEBIAN/control=$V, VERSAO_APP=$P"; exit 1
+          fi
+          grep -q "^## \[$V\]" CHANGELOG.md || { echo "::error::CHANGELOG.md sem a seção [$V]"; exit 1; }
+          echo "versao=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "Release v$V já existe; nada a fazer."
+            echo "existe=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verifica o código
+        if: steps.v.outputs.existe != '1'
+        run: python3 -m py_compile monitor-mailcow-build/opt/monitor-mailcow/monitor_mailcow.py
+
+      - name: Compila o pacote
+        if: steps.v.outputs.existe != '1'
+        run: |
+          V=${{ steps.v.outputs.versao }}
+          chmod 755 monitor-mailcow-build/DEBIAN/{postinst,prerm,postrm}
+          chmod 600 monitor-mailcow-build/etc/mailcow-monitor/mailcow-monitor.conf
+          find monitor-mailcow-build -name __pycache__ -prune -exec rm -rf {} +
+          dpkg-deb --root-owner-group -Zxz --build monitor-mailcow-build "monitor-mailcow_${V}_all.deb"
+          dpkg-deb -I "monitor-mailcow_${V}_all.deb"
+          dpkg-deb -c "monitor-mailcow_${V}_all.deb"
+          sha256sum "monitor-mailcow_${V}_all.deb" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Notas da versão (do CHANGELOG)
+        if: steps.v.outputs.existe != '1'
+        run: |
+          V=${{ steps.v.outputs.versao }}
+          awk -v v="$V" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notas.md
+          printf '\n### Instalação\n\n```bash\nwget https://github.com/%s/releases/download/v%s/monitor-mailcow_%s_all.deb\nsudo dpkg -i monitor-mailcow_%s_all.deb\n```\n' \
+            "$GITHUB_REPOSITORY" "$V" "$V" "$V" >> notas.md
+          cat notas.md
+
+      - name: Publica a Release
+        if: steps.v.outputs.existe != '1'
+        run: |
+          V=${{ steps.v.outputs.versao }}
+          gh release create "v$V" "monitor-mailcow_${V}_all.deb" SHA256SUMS \
+            --title "v$V" --notes-file notas.md --target "$GITHUB_SHA"

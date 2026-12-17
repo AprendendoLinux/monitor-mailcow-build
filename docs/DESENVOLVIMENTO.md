@@ -115,17 +115,19 @@ Teste dos templates (sem rede): `html_alerta(...)` e `html_concluido(...)` devem
 
 ## Processo de release
 
-1. Atualize `VERSAO_APP` em `monitor_mailcow.py` e `Version` em `DEBIAN/control`.
-2. Atualize `CHANGELOG.md` e os selos de versão do `README.md`.
+1. Atualize `VERSAO_APP` em `monitor_mailcow.py` e `Version` em `DEBIAN/control` (precisam ser iguais).
+2. Atualize `CHANGELOG.md` (seção `## [<versão>]`) e os selos de versão do `README.md`.
 3. Compile o pacote e teste a **atualização por cima** da versão anterior numa máquina de teste.
-4. Gere o checksum: `sha256sum monitor-mailcow_<versão>_all.deb > SHA256SUMS`.
-5. Abra um PR, faça o merge e crie a tag `v<versão>`.
-6. Publique a Release com o `.deb` e o `SHA256SUMS`:
+4. Abra um PR e faça o merge.
 
-```bash
-gh release create v<versão> monitor-mailcow_<versão>_all.deb SHA256SUMS \
-  --title "v<versão>" --notes-file notas.md
-```
+A Release é automática: o workflow `.github/workflows/release.yml` roda a cada push na `main`
+(e em tags `v*`). Se ainda não existir a Release da versão do `DEBIAN/control`, ele compila o
+pacote com `dpkg-deb`, gera o `SHA256SUMS`, cria a tag `v<versão>` (se faltar) e publica a
+Release com as notas da seção correspondente do `CHANGELOG.md`. Se a Release já existir, não faz nada.
+
+O workflow falha (e não publica) se a versão do `control` e a `VERSAO_APP` forem diferentes
+ou se o `CHANGELOG.md` não tiver a seção da versão. Também pode ser disparado manualmente na
+aba **Actions** (`workflow_dispatch`).
 
 ## Ideias futuras
 
